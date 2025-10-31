@@ -1,0 +1,8 @@
+{
+  "ADMIN_ID": "7636612408",
+  "UPI_1": "saanamansoori2031-3@okaxis",
+  "UPI_2": "hmohdarsh-2@okaxis",
+  "BRAND_1": "msprivatelimited",
+  "BRAND_2": "brixxmedia",
+  "SPREADSHEET_NAME": "ReelViewsData"
+}

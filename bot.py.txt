@@ -1,0 +1,95 @@
+import telebot, json, requests, gspread
+from oauth2client.service_account import ServiceAccountCredentials
+from datetime import datetime
+
+BOT_TOKEN = "YOUR_BOT_TOKEN"
+ACCESS_TOKEN = "YOUR_INSTAGRAM_ACCESS_TOKEN"
+
+bot = telebot.TeleBot(BOT_TOKEN)
+
+with open("config.json") as f:
+    config = json.load(f)
+with open("users.json") as f:
+    users = json.load(f)
+
+def save_users():
+    with open("users.json", "w") as f:
+        json.dump(users, f, indent=2)
+
+def is_paid(user_id):
+    return str(user_id) in users["paid_users"]
+
+def get_sheet():
+    scope = ["https://spreadsheets.google.com/feeds",
+             "https://www.googleapis.com/auth/drive"]
+    creds = ServiceAccountCredentials.from_json_keyfile_name("credentials.json", scope)
+    client = gspread.authorize(creds)
+    return client.open(config["SPREADSHEET_NAME"]).sheet1
+
+@bot.message_handler(commands=['start'])
+def start(msg):
+    user = msg.chat.id
+    text = f"👋 Welcome to ReelViewsCount!\n"
+    if not is_paid(user):
+        text += (
+            "This bot is paid. Please select your brand to pay:\n"
+            f"1️⃣ {config['BRAND_1']} — UPI: {config['UPI_1']}\n"
+            f"2️⃣ {config['BRAND_2']} — UPI: {config['UPI_2']}\n\n"
+            "After payment, send transaction ID here."
+        )
+    else:
+        text += "✅ You already have access.\nUse /check <start> to <end> for view count."
+    bot.reply_to(msg, text)
+
+@bot.message_handler(commands=['approve'])
+def approve(msg):
+    if str(msg.chat.id) != config["ADMIN_ID"]:
+        return bot.reply_to(msg, "❌ Only admin can approve users.")
+    try:
+        user_id = msg.text.split()[1]
+        users["paid_users"].append(user_id)
+        save_users()
+        bot.reply_to(msg, f"✅ User {user_id} approved.")
+        bot.send_message(user_id, "🎉 Your access is activated! Use /check to start.")
+    except:
+        bot.reply_to(msg, "Usage: /approve <user_id>")
+
+@bot.message_handler(commands=['check'])
+def check(msg):
+    user = msg.chat.id
+    if not is_paid(user):
+        return bot.reply_to(msg, "⚠️ You are not a paid user yet.")
+    try:
+        _, dates = msg.text.split(' ', 1)
+        start_date, end_date = [d.strip() for d in dates.split('to')]
+        start = datetime.strptime(start_date, "%d.%m.%Y")
+        end = datetime.strptime(end_date, "%d.%m.%Y")
+
+        sheet = get_sheet()
+        data = sheet.get_all_records()
+        result = []
+        for row in data:
+            reel_date = datetime.strptime(row["Date"], "%d.%m.%Y")
+            if start <= reel_date <= end:
+                link = row["Reel Link"]
+                views = get_views(link)
+                sheet.update_cell(data.index(row)+2, 3, views)
+                result.append(f"{link} → {views} views")
+        bot.reply_to(msg, "\n".join(result) or "No reels found.")
+    except Exception as e:
+        bot.reply_to(msg, f"⚠️ Error: {e}")
+
+def get_views(link):
+    try:
+        r = requests.get("https://graph.facebook.com/v17.0/instagram_oembed",
+                         params={"url": link, "access_token": ACCESS_TOKEN})
+        media_id = r.json().get("media_id")
+        if media_id:
+            r2 = requests.get(f"https://graph.facebook.com/v17.0/{media_id}",
+                              params={"fields": "view_count", "access_token": ACCESS_TOKEN})
+            return r2.json().get("view_count", 0)
+    except:
+        pass
+    return 0
+
+bot.infinity_polling()
